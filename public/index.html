@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>PDF → Excel | Antigüedad de Saldos</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+  <style>
+    *{box-sizing:border-box;margin:0;padding:0}
+    body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#f0f4f8;
+         min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px}
+    .card{background:#fff;border-radius:16px;box-shadow:0 4px 24px rgba(0,0,0,.1);
+          padding:40px 36px;width:100%;max-width:560px;text-align:center}
+    h1{font-size:1.5rem;color:#1a202c;margin-bottom:6px}
+    .sub{color:#718096;font-size:.92rem;margin-bottom:28px}
+    .drop{border:2px dashed #cbd5e0;border-radius:12px;padding:36px 20px;cursor:pointer;
+          transition:border-color .2s,background .2s;position:relative}
+    .drop.over{border-color:#4299e1;background:#ebf8ff}
+    .drop input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%;height:100%}
+    .drop .ico{font-size:2.2rem;margin-bottom:10px}
+    .drop p{color:#4a5568;font-size:.92rem}
+    .drop p span{color:#4299e1;font-weight:600}
+    .finfo{margin-top:14px;padding:9px 14px;background:#f7fafc;border-radius:8px;
+           font-size:.86rem;color:#2d3748;display:none;align-items:center;gap:8px;text-align:left}
+    .finfo.v{display:flex}
+    .btns{display:flex;gap:10px;margin-top:20px}
+    .btn{flex:1;padding:13px;border:none;border-radius:10px;font-size:.95rem;
+         font-weight:600;cursor:pointer;transition:background .2s}
+    .bp{background:#4299e1;color:#fff}.bp:hover:not(:disabled){background:#3182ce}
+    .bs{background:#edf2f7;color:#4a5568}.bs:hover:not(:disabled){background:#e2e8f0}
+    .btn:disabled{opacity:.5;cursor:not-allowed}
+    .st{margin-top:16px;padding:12px 16px;border-radius:8px;font-size:.88rem;display:none}
+    .st.v{display:block}
+    .st.load{background:#ebf8ff;color:#2b6cb0}
+    .st.ok{background:#f0fff4;color:#276749}
+    .st.err{background:#fff5f5;color:#c53030}
+    .st.info{background:#fffff0;color:#744210}
+    .spin{display:inline-block;width:13px;height:13px;border:2px solid currentColor;
+          border-top-color:transparent;border-radius:50%;animation:sp .7s linear infinite;
+          vertical-align:middle;margin-right:6px}
+    @keyframes sp{to{transform:rotate(360deg)}}
+    .ci{margin-top:24px;padding:14px 16px;background:#f7fafc;border-radius:10px;text-align:left}
+    .ci h3{font-size:.78rem;color:#a0aec0;text-transform:uppercase;letter-spacing:.05em;margin-bottom:10px}
+    .cl{display:grid;grid-template-columns:1fr 1fr;gap:5px}
+    .cc{font-size:.78rem;color:#4a5568;padding:4px 8px;background:#edf2f7;border-radius:5px}
+    .cc span{color:#a0aec0}
+    .hint{margin-top:12px;font-size:.76rem;color:#a0aec0}
+  </style>
+</head>
+<body>
+<div class="card">
+  <h1>PDF → Excel</h1>
+  <p class="sub">Antigüedad de Saldos · Universales</p>
+  <div class="drop" id="dz">
+    <input type="file" id="fi" accept=".pdf"/>
+    <div class="ico">📄</div>
+    <p><span>Clic</span> o arrastra el PDF aquí</p>
+    <p style="font-size:.76rem;color:#a0aec0;margin-top:4px">100% en tu navegador · sin subir archivos</p>
+  </div>
+  <div class="finfo" id="fn"><span>📎</span><span id="fnm"></span></div>
+  <div class="btns">
+    <button class="btn bp" id="btnConv" disabled>Convertir a Excel</button>
+    <button class="btn bs" id="btnDiag" disabled>Diagnóstico</button>
+  </div>
+  <div class="st" id="st"></div>
+  <div class="ci">
+    <h3>Columnas de salida (15)</h3>
+    <div class="cl">
+      <div class="cc">A–C — <span>Factura (02, 01, 225)</span></div>
+      <div class="cc">D–E — <span>Cód. cliente</span></div>
+      <div class="cc">F — <span>Nombre</span></div>
+      <div class="cc">G — <span># Recibo</span></div>
+      <div class="cc">H — <span>No. Pago</span></div>
+      <div class="cc">I — <span>Fecha</span></div>
+      <div class="cc">J — <span>Al Día</span></div>
+      <div class="cc">K — <span>1 a 30</span></div>
+      <div class="cc">L — <span>31 a 60</span></div>
+      <div class="cc">M — <span>61 a 90</span></div>
+      <div class="cc">N — <span>91 a Más</span></div>
+      <div class="cc">O — <span>Total</span></div>
+    </div>
+  </div>
+  <p class="hint">Si algo no sale bien → descarga Diagnóstico y compártelo</p>
+</div>
+<script>
+pdfjsLib.GlobalWorkerOptions.workerSrc =
+  'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+// ── Constantes de posición X en el PDF (calibradas con diagnóstico) ──────────
+// El PDF está rotado: cada CLIENTE ocupa un valor Y, y los campos están en X fija
+const X = {
+  fact1:  9.0,    // "02"
+  fact2:  22.5,   // "01"
+  fact3:  36.0,   // "225"
+  cod1:   69.0,   // 4to código (126, 200, etc.)  ← promedio de 67.5 y 72.0
+  cod2:   90.0,   // 5to código (0, 9, etc.)
+  nombre: 103.5,  // nombre del cliente
+  pago:   166.5,  // No. Pago
+  fecha:  209.2,  // Fecha
+  // Aging columns (label X):
+  alDia:  305.2,
+  c1_30:  357.0,
+  c31_60: 413.2,
+  c61_90: 471.8,
+  c91mas: 522.8,
+  total:  639.0,
+};
+const AGING_COLS   = ['alDia','c1_30','c31_60','c61_90','c91mas','total'];
+const AGING_XS     = AGING_COLS.map(k => X[k]);
+
+// ── Helpers ──────────────────────────────────────────────────────────────────
+const reDate    = /^\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}$/;
+const reMoney   = /^-?[\d,]+\.\d{2}$/;
+const reRecibo  = /^\d{6,}$/;
+const reName    = /^[A-ZÁÉÍÓÚÜÑ][A-ZÁÉÍÓÚÜÑ\s\.,]{5,}$/;
+
+const isDate   = t => reDate.test(t);
+const isMoney  = t => reMoney.test(t);
+const isRecibo = t => reRecibo.test(t);
+const isName   = t => reName.test(t.trim());
+const isSkip   = t => /antigüedad|saldos con detalle|elaborado|pag\.|página|universales|seguros|p-jgp|lbravo|dr_/i.test(t) ||
+                      /^(agente|#\s*factura|#\s*recibo|fecha|al\s*d|1\s*a\s*30|31\s*a|61\s*a|91\s*a|total\s*$)/i.test(t.trim()) ||
+                      /total\s+(general|de\s+agente|cartera)|subtotal/i.test(t);
+
+function nearX(item, targetX, tol = 12) { return Math.abs(item.x - targetX) <= tol; }
+function nearY(item, targetY, tol = 4)  { return Math.abs(item.y - targetY) <= tol; }
+
+// Asigna un monto al bucket de aging más cercano
+function assignAging(arr, item) {
+  let best = 0, bestD = Infinity;
+  AGING_XS.forEach((ax, i) => { const d = Math.abs(item.x - ax); if (d < bestD) { bestD = d; best = i; } });
+  if (bestD < 60 && arr[best] === '') arr[best] = item.str;
+}
+
+// ── Extracción raw ────────────────────────────────────────────────────────────
+async function extractItems(file) {
+  const ab  = await file.arrayBuffer();
+  const pdf = await pdfjsLib.getDocument({ data: ab }).promise;
+  const all = [];
+  for (let p = 1; p <= pdf.numPages; p++) {
+    const page = await pdf.getPage(p);
+    const vp   = page.getViewport({ scale: 1 });
+    const ct   = await page.getTextContent();
+    for (const it of ct.items) {
+      const str = it.str.trim();
+      if (!str) continue;
+      all.push({
+        page: p,
+        x: Math.round(it.transform[4] * 10) / 10,
+        y: Math.round((vp.height - it.transform[5]) * 10) / 10,
+        str,
+      });
+    }
+  }
+  return all;
+}
+
+// ── Parser principal ──────────────────────────────────────────────────────────
+function parse(items) {
+  // Encontrar todos los NAME items (clientes base) — X ≈ 103.5, texto = nombre
+  const nameItems = items
+    .filter(i => nearX(i, X.nombre, 5) && isName(i.str) && !isSkip(i.str))
+    .sort((a, b) => a.page !== b.page ? a.page - b.page : a.y - b.y);
+
+  const rows = [];
+
+  nameItems.forEach((ni, idx) => {
+    const baseY     = ni.y;
+    const basePage  = ni.page;
+    // Y máxima de este cliente = hasta el siguiente cliente (misma página) o fin de página
+    const nextNi    = nameItems.find(n => n.page === basePage && n.y > baseY + 5);
+    const maxY      = nextNi ? nextNi.y - 2 : baseY + 50;
+
+    // Items pertenecientes a este cliente (misma página, Y en rango)
+    const ci = items.filter(i => i.page === basePage && i.y >= baseY - 4 && i.y < maxY);
+
+    // ── Factura codes (en el mismo Y que el nombre ± 4) ──────────────────────
+    const get = (targetX, tol = 8) =>
+      ci.filter(i => nearY(i, baseY) && nearX(i, targetX, tol)).map(i => i.str)[0] ?? '';
+
+    const fact1 = get(X.fact1, 6);
+    const fact2 = get(X.fact2, 6);
+    const fact3 = get(X.fact3, 8);
+    const cod1  = ci.filter(i => nearY(i, baseY) && i.x > 50 && i.x < 82).map(i => i.str)[0] ?? '';
+    const cod2  = get(X.cod2, 6);
+    const nombre = ni.str;
+
+    // ── Montos BASE (Set A) — al mismo Y que el nombre ───────────────────────
+    const baseAmts = ['','','','','',''];
+    ci.filter(i => nearY(i, baseY, 6) && isMoney(i.str))
+      .forEach(i => assignAging(baseAmts, i));
+
+    // ── Recibos del cliente (X ≈ 103.5, Y > baseY) ──────────────────────────
+    const reciboItems = ci
+      .filter(i => nearX(i, X.nombre, 5) && isRecibo(i.str) && i.y > baseY + 2)
+      .sort((a, b) => a.y - b.y);
+
+    // ── Montos DETALLE (Set B) — en Y de recibos, NO en baseY ────────────────
+    const detailAmts = ['','','','','',''];
+    ci.filter(i => i.y > baseY + 2 && isMoney(i.str))
+      .forEach(i => assignAging(detailAmts, i));
+
+    if (reciboItems.length === 0) {
+      // Sin recibos — solo una fila con datos del cliente
+      rows.push([fact1,fact2,fact3,cod1,cod2,nombre,'','','', ...baseAmts]);
+      return;
+    }
+
+    reciboItems.forEach((ri, rIdx) => {
+      const ry   = ri.y;
+      const pago = ci.filter(i => nearY(i, ry) && nearX(i, X.pago, 8)).map(i => i.str)[0] ?? '';
+      const fech = ci.filter(i => nearY(i, ry) && isDate(i.str)).map(i => i.str)[0] ?? '';
+      // Primer recibo → montos base; resto → montos detalle
+      const amts = rIdx === 0 ? baseAmts : detailAmts;
+      rows.push([fact1,fact2,fact3,cod1,cod2,nombre,ri.str,pago,fech, ...amts]);
+    });
+  });
+
+  return rows;
+}
+
+// ── Diagnóstico ───────────────────────────────────────────────────────────────
+function buildDiag(items) {
+  const rows = [['Pág','Y','X','Texto','Tipo']];
+  for (const it of items) {
+    let t = 'texto';
+    if (isMoney(it.str))   t = 'MONTO';
+    else if (isDate(it.str))  t = 'FECHA';
+    else if (isRecibo(it.str)) t = 'RECIBO';
+    else if (isName(it.str))   t = 'NOMBRE';
+    rows.push([it.page, it.y.toFixed(1), it.x.toFixed(1), it.str, t]);
+  }
+  return rows;
+}
+
+// ── UI ────────────────────────────────────────────────────────────────────────
+const dz=document.getElementById('dz'),fi=document.getElementById('fi'),
+      fn=document.getElementById('fn'),fnm=document.getElementById('fnm'),
+      bc=document.getElementById('btnConv'),bd=document.getElementById('btnDiag'),
+      st=document.getElementById('st');
+let sel=null;
+
+fi.onchange=()=>{ if(fi.files[0]) setF(fi.files[0]); };
+dz.ondragover=e=>{e.preventDefault();dz.classList.add('over')};
+dz.ondragleave=()=>dz.classList.remove('over');
+dz.ondrop=e=>{
+  e.preventDefault();dz.classList.remove('over');
+  const f=e.dataTransfer.files[0];
+  if(f?.name.endsWith('.pdf')) setF(f);
+  else show('Solo se aceptan archivos PDF','err');
+};
+function setF(f){
+  sel=f; fnm.textContent=f.name+'  ('+(f.size/1024).toFixed(0)+' KB)';
+  fn.classList.add('v'); bc.disabled=false; bd.disabled=false; st.className='st';
+}
+bc.onclick=()=>go(false);
+bd.onclick=()=>go(true);
+
+async function go(diag){
+  if(!sel)return;
+  bc.disabled=bd.disabled=true;
+  show('<span class="spin"></span> Procesando...','load');
+  try{
+    const items = await extractItems(sel);
+    const wb = XLSX.utils.book_new();
+
+    if(diag){
+      const wd = XLSX.utils.aoa_to_sheet(buildDiag(items));
+      XLSX.utils.book_append_sheet(wb, wd, 'Raw');
+    } else {
+      const data = parse(items);
+      if(data.length === 0) throw new Error('No se encontraron datos. Usa Diagnóstico para revisar.');
+      const ws = XLSX.utils.aoa_to_sheet(data);
+      XLSX.utils.book_append_sheet(wb, ws, 'Datos');
+    }
+
+    XLSX.writeFile(wb, sel.name.replace(/\.pdf$/i, (diag?'_diagnostico':'')+'.xlsx'));
+    show(diag ? 'Diagnóstico descargado' : `✓ ${parse(await extractItems(sel)).length} filas`, diag?'info':'ok');
+  }catch(e){
+    show('Error: '+e.message,'err');
+  }finally{
+    bc.disabled=bd.disabled=false;
+  }
+}
+function show(msg,type){st.innerHTML=msg;st.className='st v '+type;}
+</script>
+</body>
+</html>
